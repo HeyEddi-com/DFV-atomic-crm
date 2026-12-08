@@ -1,0 +1,32 @@
+# DFV deployment (Supabase + Cloudflare Pages)
+
+DFV-only files. Nothing here edits upstream files, so upstream updates rebase cleanly.
+
+## Branch model
+
+1. `upstream` is `marmelab/atomic-crm`. `origin` is our fork.
+2. `main` mirrors `upstream/main` exactly. It never gets DFV commits.
+3. Each change lives on its own branch named `dfv/<topic>`, for example `dfv/deploy-scripts`.
+4. To take upstream updates, run `deploy/sync-upstream.sh`. It fast-forwards `main`, then rebases every `dfv/*` branch on top. Nothing is pushed.
+5. To send one change to `origin`, push only that branch: `git push origin dfv/<topic>`.
+6. To send one change to upstream as a PR, branch from `upstream/main`, cherry-pick the commits, and open the PR from the fork.
+7. To run a combined DFV build, merge the branches you want into a throwaway `dfv/release` branch. Rebuild it after every sync.
+
+## Deploy
+
+No Terraform. One bash script drives the Supabase CLI and Wrangler.
+
+1. `cp deploy/env.example deploy/.env.local` and fill it in (gitignored).
+2. `./deploy/deploy.sh init` creates a Supabase project (interactive, upstream script). Copy the ref, password and publishable key into `.env.local`.
+3. `./deploy/deploy.sh backend` links the project, pushes migrations, deploys edge functions.
+4. `./deploy/deploy.sh frontend` builds the app, writes `dist/config.js` from the settings, deploys `dist/` to Cloudflare Pages.
+5. Open the site once and create the first admin account.
+6. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies settings.
+
+Needs Node 22.18 or later (24 LTS recommended), npm, and either `npx wrangler login` or `CLOUDFLARE_API_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID`.
+
+## Notes
+
+1. The Supabase free plan allows 2 active projects and pauses a project after about a week of inactivity (third-party sources, check supabase.com/pricing).
+2. `config.js` is public. Only the publishable key goes in it, never a secret key.
+3. Inbound email (Postmark) is not set up by this script. See the upstream inbound email docs.
