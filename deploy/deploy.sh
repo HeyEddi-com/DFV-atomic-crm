@@ -58,6 +58,40 @@ need_tools() {
   done
 }
 
+# Fill SUPABASE_PROJECT_REF and VITE_SB_PUBLISHABLE_KEY from the Supabase CLI login
+# when they are not set. Needs `npx supabase login` (or SUPABASE_ACCESS_TOKEN).
+resolve_supabase() {
+  if [ -z "${SUPABASE_PROJECT_REF:-}" ] && [ -f "$ROOT/supabase/.temp/project-ref" ]; then
+    SUPABASE_PROJECT_REF="$(tr -d '[:space:]' < "$ROOT/supabase/.temp/project-ref")"
+  fi
+  if [ -z "${SUPABASE_PROJECT_REF:-}" ]; then
+    log "Looking up your Supabase projects"
+    local projects
+    projects="$(cd "$ROOT" && npx supabase projects list -o json 2>/dev/null)" \
+      || die "not logged in to Supabase: run 'npx supabase login' (or set SUPABASE_ACCESS_TOKEN)"
+    SUPABASE_PROJECT_REF="$(printf '%s' "$projects" | node -e '
+      let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+        const list = JSON.parse(s.slice(s.indexOf("[")));
+        if (list.length === 1) { console.log(list[0].id || list[0].ref); return; }
+        console.error("Several projects found, set SUPABASE_PROJECT_REF to one of:");
+        for (const p of list) console.error("  " + (p.id || p.ref) + "  " + p.name);
+        process.exit(1);
+      });')" || die "could not pick a project"
+    log "Using project $SUPABASE_PROJECT_REF"
+  fi
+  if [ -z "${VITE_SB_PUBLISHABLE_KEY:-}" ]; then
+    log "Looking up the publishable key"
+    VITE_SB_PUBLISHABLE_KEY="$(cd "$ROOT" && npx supabase projects api-keys --project-ref "$SUPABASE_PROJECT_REF" -o json 2>/dev/null | node -e '
+      let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+        const keys = JSON.parse(s.slice(s.indexOf("[")));
+        const k = keys.find(k => k.type === "publishable" || String(k.api_key).startsWith("sb_publishable_"));
+        if (!k) process.exit(1);
+        console.log(k.api_key);
+      });')" || die "no publishable key found for $SUPABASE_PROJECT_REF (create one in the dashboard under API Keys)"
+  fi
+  export SUPABASE_PROJECT_REF VITE_SB_PUBLISHABLE_KEY
+}
+
 node_ok() {
   node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)' \
     || die "Node.js 22.18 or later is required (24 LTS recommended)"
@@ -68,14 +102,14 @@ cmd_check() {
   node_ok
   log "Node $(node -v), npm $(npm -v)"
   local missing=0 name
-  for name in SUPABASE_PROJECT_REF SUPABASE_DB_PASSWORD VITE_SB_PUBLISHABLE_KEY CF_PAGES_PROJECT; do
+  for name in CF_PAGES_PROJECT; do
     if [ -z "${!name:-}" ]; then
       printf 'missing: %s\n' "$name"
       missing=1
     fi
   done
   [ "$missing" = "0" ] || die "fill the missing settings in $ENV_FILE"
-  log "Settings look complete"
+  log "Settings look complete (project ref and publishable key come from your Supabase login)"
 }
 
 cmd_init() {
@@ -90,8 +124,9 @@ cmd_init() {
 cmd_backend() {
   need_tools node npm npx
   node_ok
-  need SUPABASE_PROJECT_REF SUPABASE_DB_PASSWORD
-  export SUPABASE_DB_PASSWORD  # read by the Supabase CLI
+  resolve_supabase
+  # Optional: the Supabase CLI reads it from the environment, else it asks when needed.
+  [ -z "${SUPABASE_DB_PASSWORD:-}" ] || export SUPABASE_DB_PASSWORD
   cd "$ROOT"
   log "Linking Supabase project $SUPABASE_PROJECT_REF"
   run npx supabase link --project-ref "$SUPABASE_PROJECT_REF"
@@ -105,7 +140,8 @@ cmd_backend() {
 cmd_frontend() {
   need_tools node npm npx
   node_ok
-  need SUPABASE_PROJECT_REF VITE_SB_PUBLISHABLE_KEY CF_PAGES_PROJECT
+  need CF_PAGES_PROJECT
+  resolve_supabase
   cd "$ROOT"
   export VITE_SUPABASE_URL="https://${SUPABASE_PROJECT_REF}.supabase.co"
   log "Installing dependencies"
