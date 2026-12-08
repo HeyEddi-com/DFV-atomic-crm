@@ -35,13 +35,15 @@ run() {
   fi
 }
 
+# Read KEY=VALUE lines from the env file. Values already set in the shell win.
 load_env() {
-  if [ -f "$ENV_FILE" ]; then
-    set -a
-    # shellcheck disable=SC1090
-    . "$ENV_FILE"
-    set +a
-  fi
+  [ -f "$ENV_FILE" ] || return 0
+  local key value
+  while IFS='=' read -r key value; do
+    case "$key" in ''|\#*|*[!A-Za-z0-9_]*) continue ;; esac
+    value="${value%\"}"; value="${value#\"}"
+    [ -n "${!key:-}" ] || export "$key=$value"
+  done < "$ENV_FILE"
 }
 
 need() {
