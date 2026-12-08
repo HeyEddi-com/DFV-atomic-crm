@@ -74,6 +74,11 @@ resolve_supabase() {
     SUPABASE_PROJECT_REF="$(printf '%s' "$projects" | node -e '
       let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
         const list = JSON.parse(s.slice(s.indexOf("[")));
+        if (list.length === 0) {
+          console.error("No Supabase projects found for this login.");
+          console.error("Create one in the dashboard (https://supabase.com/dashboard) or run: deploy/deploy.sh init");
+          process.exit(1);
+        }
         if (list.length === 1) { console.log(list[0].id || list[0].ref); return; }
         console.error("Several projects found, set SUPABASE_PROJECT_REF to one of:");
         for (const p of list) console.error("  " + (p.id || p.ref) + "  " + p.name);
@@ -137,8 +142,10 @@ cmd_backend() {
   cd "$ROOT"
   log "Linking Supabase project $SUPABASE_PROJECT_REF"
   run npx supabase link --project-ref "$SUPABASE_PROJECT_REF"
-  log "Pushing database migrations"
-  run npx supabase db push
+  log "Pushing database migrations (roles and seed data included, as upstream's init does)"
+  run npx supabase db push --include-roles --include-seed
+  log "Setting the SB_PUBLISHABLE_KEY secret the edge functions read"
+  run npx supabase secrets set "SB_PUBLISHABLE_KEY=$VITE_SB_PUBLISHABLE_KEY" --project-ref "$SUPABASE_PROJECT_REF"
   log "Deploying edge functions"
   run npx supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"
   log "Backend done. Open the frontend once to create the first admin account."
