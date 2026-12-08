@@ -17,7 +17,7 @@ DFV-only files. Nothing here edits upstream files, so upstream updates rebase cl
 No Terraform. One bash script drives the Supabase CLI and Wrangler.
 
 1. `npx supabase login` and `npx wrangler login`. No other settings are required for one project.
-2. `./deploy/deploy.sh init` creates a Supabase project (interactive, upstream script). Skip it if the project exists.
+2. `./deploy/deploy.sh init` creates a Supabase project (interactive, upstream script). It logs you in first, because upstream logs out again when it had to log in itself. Skip it if the project exists.
    Optional: `cp deploy/env.example deploy/.env.local` to override settings (gitignored).
 3. `./deploy/deploy.sh backend` finds your project, links it, pushes migrations, deploys edge functions. It asks for the database password only if the CLI needs it.
 4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages.

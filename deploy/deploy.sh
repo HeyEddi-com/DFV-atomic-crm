@@ -118,9 +118,14 @@ cmd_init() {
   need_tools node npm npx
   node_ok
   cd "$ROOT"
+  # Upstream's init logs out again when it had to log in itself. Logging in first keeps the session.
+  if ! npx supabase projects list >/dev/null 2>&1; then
+    log "Logging in to Supabase first, so the login survives init"
+    run npx supabase login
+  fi
   log "Starting upstream interactive project setup (make supabase-remote-init)"
   run make supabase-remote-init
-  log "Copy the project ref, db password and publishable key into $ENV_FILE"
+  log "Done. Next: ./deploy/deploy.sh backend (the project is found from your login)"
 }
 
 cmd_backend() {
