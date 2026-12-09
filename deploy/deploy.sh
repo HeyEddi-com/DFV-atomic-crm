@@ -221,38 +221,30 @@ cmd_frontend() {
 }
 
 # Point Supabase Auth at the deployed site, so invite and password reset links stop using localhost.
-# Uses the Management API: needs SUPABASE_ACCESS_TOKEN, or the CLI's ~/.supabase/access-token file.
+# Uses `supabase config push` with a minimal config: it uses your CLI login, shows the exact diff and
+# asks before writing. Settings the file does not declare are left unchanged.
 cmd_auth() {
-  need_tools curl node
+  need_tools npx
   need CF_PAGES_PROJECT
   resolve_supabase ref-only
   local site="${SITE_URL:-https://${CF_PAGES_PROJECT}.pages.dev}"
   site="${site%/}"
-  local api="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/config/auth"
-  log "Setting Supabase Auth site URL to $site"
-  if [ "$DRY_RUN" = "1" ]; then
-    printf '[dry-run] PATCH %s site_url=%s, add %s/auth-callback.html and %s/** to the redirect list\n' "$api" "$site" "$site" "$site"
-    return 0
-  fi
-  local token="${SUPABASE_ACCESS_TOKEN:-}"
-  if [ -z "$token" ] && [ -f "$HOME/.supabase/access-token" ]; then
-    token="$(tr -d '[:space:]' < "$HOME/.supabase/access-token")"
-  fi
-  [ -n "$token" ] || die "no Supabase access token: set SUPABASE_ACCESS_TOKEN (https://supabase.com/dashboard/account/tokens)"
-  local header current body
-  header="$(printf 'header = "Authorization: Bearer %s"\n' "$token")"
-  current="$(curl -fsS -K - "$api" <<< "$header")" || die "could not read the current auth settings (check the token and project ref)"
-  # Keep existing redirect URLs, add ours once.
-  body="$(printf '%s' "$current" | SITE="$site" node -e '
-    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
-      const site = process.env.SITE;
-      const list = String(JSON.parse(s).uri_allow_list || "").split(",").map(x => x.trim()).filter(Boolean);
-      for (const url of [site + "/auth-callback.html", site + "/**"]) if (!list.includes(url)) list.push(url);
-      console.log(JSON.stringify({ site_url: site, uri_allow_list: list.join(",") }));
-    });')"
-  curl -fsS -X PATCH -K - -H "Content-Type: application/json" -d "$body" "$api" >/dev/null <<< "$header" \
-    || die "could not update the auth settings"
-  log "Auth site URL and redirect URLs updated"
+  log "Setting Supabase Auth site URL to $site (redirect list becomes $site/auth-callback.html and $site/**)"
+  local dir
+  dir="$(mktemp -d)"
+  mkdir -p "$dir/supabase"
+  cat > "$dir/supabase/config.toml" <<TOML
+project_id = "${SUPABASE_PROJECT_REF}"
+
+[auth]
+site_url = "${site}"
+additional_redirect_urls = ["${site}/auth-callback.html", "${site}/**"]
+TOML
+  local status=0
+  run npx supabase config push --project-ref "$SUPABASE_PROJECT_REF" --workdir "$dir" || status=$?
+  rm -rf "$dir"
+  [ "$status" -eq 0 ] || die "supabase config push failed (exit $status)"
+  log "Auth settings done"
 }
 
 main() {
