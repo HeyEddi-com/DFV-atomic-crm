@@ -342,6 +342,11 @@ cmd_domain() {
 }
 
 # Point Supabase Auth at the deployed site, so invite and password reset links stop using localhost.
+# The Supabase site URL is set to <site>/auth-callback.html on purpose: emails without an explicit redirect
+# (invite, password reset) send the user to the site URL with the tokens in the URL fragment, and the app
+# only understands them on /auth-callback.html, which rewrites them into its #/auth-callback route.
+# Custom email templates would be the alternative, but Supabase refuses them on free projects that use
+# its default email provider.
 # Uses `supabase config push` with a minimal config: it uses your CLI login, shows the exact diff and
 # asks before writing. Settings the file does not declare are left unchanged.
 cmd_auth() {
@@ -350,7 +355,8 @@ cmd_auth() {
   resolve_supabase ref-only
   local site="${SITE_URL:-https://${CF_PAGES_PROJECT}.pages.dev}"
   site="${site%/}"
-  log "Setting Supabase Auth site URL to $site (redirect list becomes $site/auth-callback.html and $site/**)"
+  local callback="${site}/auth-callback.html"
+  log "Setting Supabase Auth site URL to $callback (redirect list becomes $callback and $site/**)"
   local dir
   dir="$(mktemp -d)"
   mkdir -p "$dir/supabase"
@@ -358,8 +364,8 @@ cmd_auth() {
 project_id = "${SUPABASE_PROJECT_REF}"
 
 [auth]
-site_url = "${site}"
-additional_redirect_urls = ["${site}/auth-callback.html", "${site}/**"]
+site_url = "${callback}"
+additional_redirect_urls = ["${callback}", "${site}/**"]
 TOML
   local status=0
   run npx supabase config push --project-ref "$SUPABASE_PROJECT_REF" --workdir "$dir" || status=$?
