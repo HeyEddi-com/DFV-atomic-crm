@@ -198,6 +198,33 @@ cmd_backend() {
   log "Backend done. Open the frontend once to create the first admin account."
 }
 
+# Make sure the Pages project exists and treats CF_PAGES_BRANCH as production. Wrangler creates a missing
+# project on first deploy using the current git branch as production branch, which would turn every
+# deploy to CF_PAGES_BRANCH into a preview and leave the project address empty.
+ensure_pages_project() {
+  local prod="${CF_PAGES_BRANCH:-main}"
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '[dry-run] ensure Pages project %s has production branch %s\n' "$CF_PAGES_PROJECT" "$prod"
+    return 0
+  fi
+  local account base response current
+  account="$(cf_account)"
+  base="/accounts/${account}/pages/projects/${CF_PAGES_PROJECT}"
+  response="$(cf_api GET "$base")"
+  if printf '%s' "$response" | cf_ok 2>/dev/null; then
+    current="$(printf '%s' "$response" | node -e '
+      let s = ""; process.stdin.on("data", d => s += d).on("end", () => console.log(JSON.parse(s).result.production_branch || ""));')"
+    if [ "$current" != "$prod" ]; then
+      log "Pages production branch is '$current', setting it to '$prod'"
+      response="$(cf_api PATCH "$base" "{\"production_branch\":\"${prod}\"}")"
+      printf '%s' "$response" | cf_ok || die "could not set the production branch"
+    fi
+  else
+    log "Creating Pages project $CF_PAGES_PROJECT with production branch $prod"
+    run npx wrangler pages project create "$CF_PAGES_PROJECT" --production-branch "$prod"
+  fi
+}
+
 cmd_frontend() {
   need_tools node npm npx
   node_ok
@@ -217,6 +244,7 @@ cmd_frontend() {
   else
     printf '/* /index.html 200\n' > dist/_redirects
   fi
+  ensure_pages_project
   log "Deploying dist/ to Cloudflare Pages project $CF_PAGES_PROJECT"
   run npx wrangler pages deploy dist \
     --project-name "$CF_PAGES_PROJECT" \

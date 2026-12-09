@@ -36,7 +36,7 @@ Run from the repo root.
 3. `./deploy/deploy.sh frontend`
    1. Looks up the publishable key from your login and builds the app.
    2. Writes `dist/config.js` (public values only) and a `_redirects` file for the single-page app.
-   3. Deploys `dist/` to the Pages project `CF_PAGES_PROJECT` (default `dfv-crm`).
+   3. Makes sure the Pages project `CF_PAGES_PROJECT` (default `dfv-crm`) exists and has `CF_PAGES_BRANCH` as its production branch, then deploys `dist/` to it.
    4. If `SITE_URL` is a custom domain, attaches it to the Pages project (see below).
    5. Sets the Supabase Auth site URL and redirect list with `supabase config push`. It shows the diff and asks before writing. Only those two settings change.
 4. Open the site and create the first admin account. The first sign-up becomes the admin.
@@ -101,7 +101,8 @@ Everything is optional for a single project after the two logins. To override, c
 
 ## Troubleshooting
 
-1. "No Supabase projects found for this login": you are logged in as a different account than the dashboard. Run `npx supabase logout`, then `npx supabase login`.
-2. "not logged in to Supabase": the login was removed. Upstream's `make supabase-remote-init` logs out when it had to log in itself. `deploy.sh init` avoids that.
-3. Invite links point to localhost: the auth step has not run. Run `./deploy/deploy.sh auth`.
-4. Custom domain stays pending: the DNS record is missing or has not propagated. Run `./deploy/deploy.sh domain` to see the status and the record to add.
+1. "Nothing is here yet" on the `pages.dev` address: the deploys went to the Preview environment because the project's production branch is not `CF_PAGES_BRANCH`. `deploy.sh frontend` now fixes the branch before deploying. Check with `npx wrangler pages deployment list --project-name dfv-crm` (the Environment column must say Production).
+2. "No Supabase projects found for this login": you are logged in as a different account than the dashboard. Run `npx supabase logout`, then `npx supabase login`.
+3. "not logged in to Supabase": the login was removed. Upstream's `make supabase-remote-init` logs out when it had to log in itself. `deploy.sh init` avoids that.
+4. Invite links point to localhost: the auth step has not run. Run `./deploy/deploy.sh auth`.
+5. Custom domain stays pending: the DNS record is missing or has not propagated. Run `./deploy/deploy.sh domain` to see the status and the record to add.
