@@ -84,11 +84,12 @@ Everything is optional for a single project after the two logins. To override, c
 ## Branch model
 
 1. `upstream` is `marmelab/atomic-crm`. `origin` is our fork.
-2. `main` mirrors `upstream/main`. It carries no DFV commits.
-3. Each change lives on its own branch named `dfv/<topic>`, for example `dfv/deploy-scripts`.
-4. To take upstream updates, run `deploy/sync-upstream.sh`. It fast-forwards `main`, then rebases every `dfv/*` branch on top. It pushes nothing and stops on conflicts.
-5. To send one change to `origin`, push only that branch: `git push origin dfv/<topic>`.
-6. To send one change upstream, branch from `upstream/main`, cherry-pick the commits, and open a PR from the fork.
+2. `main` is upstream's `main` plus our merged patches on top. We deploy from `main`.
+3. Each change is developed on its own branch named `dfv/<topic>`, for example `dfv/deploy-scripts`, then merged into `main`. Keep changes small and isolated so each branch can be sent upstream on its own.
+4. To take upstream updates, run `deploy/sync-upstream.sh`. It rebases `main` onto `upstream/main`, then rebases every `dfv/*` branch on top. It pushes nothing and stops on conflicts.
+5. Rebasing rewrites `main`, so push it with `git push --force-with-lease origin main` after you review the result.
+6. To send one change to `origin` without merging it, push only that branch: `git push origin dfv/<topic>`.
+7. To send one change upstream, branch from `upstream/main`, cherry-pick the commits, and open a PR from the fork.
 
 ## Notes and limits
 
