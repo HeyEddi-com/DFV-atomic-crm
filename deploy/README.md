@@ -1,44 +1,106 @@
-# DFV deployment (Supabase + Cloudflare Pages)
+# DFV deployment: Supabase + Cloudflare Pages
 
-DFV-only files. Nothing here edits upstream files, so upstream updates rebase cleanly.
+DFV-only files, in one folder. Nothing here edits an upstream file, so upstream updates rebase without conflicts.
+
+What gets deployed:
+
+1. Backend: a Supabase project (Postgres, auth, REST API, edge functions).
+2. Frontend: the built app as static files on Cloudflare Pages.
+3. Auth settings: Supabase Auth is pointed at the deployed address, so invite and password reset links work.
+4. Optional: a custom domain on the Pages project.
+
+No Terraform. One bash script, `deploy/deploy.sh`, drives the Supabase CLI and Wrangler.
+
+## Prerequisites
+
+1. Node 22.18 or later (24 LTS recommended) and npm.
+2. A Supabase account and a Cloudflare account.
+3. `npx supabase login` and `npx wrangler login` done once in your terminal.
+4. `dig` (optional, used to check DNS for a custom domain).
+
+## First deploy
+
+Run from the repo root.
+
+1. `./deploy/deploy.sh init`
+   1. Lists your Supabase projects and lets you pick one (it links it), or create a new one with upstream's interactive script.
+   2. Logs you in first, because upstream's init logs out again when it had to log in itself.
+   3. Skip it if you already know the project exists: `backend` finds it. If init fails, create a project in the [Supabase dashboard](https://supabase.com/dashboard) instead.
+   4. Dashboard form: keep "Enable Data API" checked. The other two boxes (grant API access, enable RLS on new tables) can stay unchecked, because the repo's schema grants access and enables RLS itself (`supabase/schemas/05_policies.sql`, `06_grants.sql`).
+2. `./deploy/deploy.sh backend`
+   1. Finds your project (linked project first, then your only project) and links it.
+   2. Pushes migrations with roles and seed data, as upstream's init does.
+   3. Sets the `SB_PUBLISHABLE_KEY` secret that the edge functions read.
+   4. Deploys the edge functions.
+   5. Asks for the database password only if the CLI needs it.
+3. `./deploy/deploy.sh frontend`
+   1. Looks up the publishable key from your login and builds the app.
+   2. Writes `dist/config.js` (public values only) and a `_redirects` file for the single-page app.
+   3. Deploys `dist/` to the Pages project `CF_PAGES_PROJECT` (default `dfv-crm`).
+   4. If `SITE_URL` is a custom domain, attaches it to the Pages project (see below).
+   5. Sets the Supabase Auth site URL and redirect list with `supabase config push`. It shows the diff and asks before writing. Only those two settings change.
+4. Open the site and create the first admin account. The first sign-up becomes the admin.
+
+`./deploy/deploy.sh all` runs `backend` then `frontend`. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies tools and settings.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `check` | Verify tools and settings, change nothing |
+| `init` | Pick an existing Supabase project, or create one |
+| `backend` | Link, push migrations, set the secret, deploy edge functions |
+| `frontend` | Build, write `config.js`, deploy to Pages, attach domain, set auth URL |
+| `domain` | Only the domain step. Lists the project's domains when `SITE_URL` is unset |
+| `auth` | Only the Supabase Auth site URL step |
+| `all` | `backend`, then `frontend` |
+
+## Settings
+
+Everything is optional for a single project after the two logins. To override, copy `deploy/env.example` to `deploy/.env.local` (gitignored). Values set in the shell win over the file.
+
+| Setting | Default | Use |
+|---|---|---|
+| `CF_PAGES_PROJECT` | `dfv-crm` | Pages project name, created on first deploy |
+| `CF_PAGES_BRANCH` | `main` | Branch Cloudflare treats as production |
+| `SITE_URL` | `https://<CF_PAGES_PROJECT>.pages.dev` | Public address. Set it for a custom domain |
+| `SUPABASE_PROJECT_REF` | linked or only project | Needed when you have several projects and none is linked |
+| `SUPABASE_DB_PASSWORD` | asked if needed | Only if the CLI prompts for it |
+| `VITE_SB_PUBLISHABLE_KEY` | looked up | Public key written to `config.js` |
+| `SUPABASE_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | none | For CI or machines without a CLI login |
+| `SKIP_AUTH=1` | off | Skip the auth step in `frontend` |
+| `SUPABASE_YES=1` | off | Skip the confirmation in `supabase config push` |
+
+## Custom domain
+
+1. Set `SITE_URL=https://crm.yourdomain.com` in `deploy/.env.local`.
+2. Run `./deploy/deploy.sh frontend` (or `domain`, then `auth`).
+3. The script attaches the domain to the Pages project through the Cloudflare API, using your `wrangler login` token. That token has the `pages:write` scope.
+4. It cannot create the DNS record: the Wrangler login has no DNS write scope. The script checks DNS (needs `dig`) and prints the record to add: `CNAME crm.yourdomain.com -> dfv-crm.pages.dev`. If the domain is on Cloudflare DNS, add the record in the dashboard under DNS, Records.
+5. The domain turns active once DNS resolves and the certificate is issued. Rerun `./deploy/deploy.sh domain` to see the status.
+6. The auth step replaces the redirect list, so the `pages.dev` address stops being an allowed redirect. Invite and reset links use the custom domain only.
+7. A `CLOUDFLARE_API_TOKEN` with the permission Cloudflare Pages Edit overrides the Wrangler token.
 
 ## Branch model
 
 1. `upstream` is `marmelab/atomic-crm`. `origin` is our fork.
-2. `main` mirrors `upstream/main` exactly. It never gets DFV commits.
+2. `main` mirrors `upstream/main`. It carries no DFV commits.
 3. Each change lives on its own branch named `dfv/<topic>`, for example `dfv/deploy-scripts`.
-4. To take upstream updates, run `deploy/sync-upstream.sh`. It fast-forwards `main`, then rebases every `dfv/*` branch on top. Nothing is pushed.
+4. To take upstream updates, run `deploy/sync-upstream.sh`. It fast-forwards `main`, then rebases every `dfv/*` branch on top. It pushes nothing and stops on conflicts.
 5. To send one change to `origin`, push only that branch: `git push origin dfv/<topic>`.
-6. To send one change to upstream as a PR, branch from `upstream/main`, cherry-pick the commits, and open the PR from the fork.
-7. To run a combined DFV build, merge the branches you want into a throwaway `dfv/release` branch. Rebuild it after every sync.
+6. To send one change upstream, branch from `upstream/main`, cherry-pick the commits, and open a PR from the fork.
 
-## Deploy
+## Notes and limits
 
-No Terraform. One bash script drives the Supabase CLI and Wrangler.
-
-1. `npx supabase login` and `npx wrangler login`. No other settings are required for one project.
-2. `./deploy/deploy.sh init` lists your existing Supabase projects and lets you pick one (it links it), or create a new one with upstream's interactive script. It logs you in first, because upstream logs out again when it had to log in itself. If init fails, create a project in the [Supabase dashboard](https://supabase.com/dashboard) and continue with `backend`.
-   Optional: `cp deploy/env.example deploy/.env.local` to override settings (gitignored).
-3. `./deploy/deploy.sh backend` finds your project, links it, pushes migrations, deploys edge functions. It asks for the database password only if the CLI needs it.
-4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages, attaches the custom domain if `SITE_URL` is set, then sets the Supabase Auth site URL and redirect URLs to the final address. The auth step uses `supabase config push` and your CLI login, shows the diff and asks before writing (`SUPABASE_YES=1` skips the question, `SKIP_AUTH=1` skips the step). Without it, invite and password reset links point to localhost.
-5. `./deploy/deploy.sh domain` runs only the domain step (it lists the Pages project's domains when `SITE_URL` is unset). `./deploy/deploy.sh auth` runs only the auth step.
-
-## Custom domain
-
-1. Set `SITE_URL=https://crm.yourdomain.com` in `deploy/.env.local`, then run `./deploy/deploy.sh frontend` (or `domain` then `auth`).
-2. The script attaches the domain to the Pages project through the Cloudflare API, using your `wrangler login` token (it has the `pages:write` scope).
-3. It cannot create the DNS record: the Wrangler login has no DNS write scope. The script checks DNS (needs `dig`) and prints the record to add: `CNAME crm.yourdomain.com -> dfv-crm.pages.dev`. If the domain is on Cloudflare DNS, add it in the dashboard under DNS, Records.
-4. The domain turns active once DNS resolves and the certificate is issued. Rerun `./deploy/deploy.sh domain` to see the status.
-5. Setting `CLOUDFLARE_API_TOKEN` (permission: Cloudflare Pages Edit) overrides the Wrangler token, for CI.
-
-6. Open the site once and create the first admin account.
-7. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies settings.
-
-Needs Node 22.18 or later (24 LTS recommended), npm, and either `npx wrangler login` or `CLOUDFLARE_API_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID`.
-
-## Notes
-
-1. The Supabase free plan allows 2 active projects and pauses a project after about a week of inactivity (third-party sources, check supabase.com/pricing).
-2. `config.js` is public. Only the publishable key goes in it, never a secret key.
-3. Outgoing email (invites, password reset) uses Supabase's built-in service, which is rate limited. For real use, set custom SMTP in the dashboard under Authentication, then SMTP Settings.
+1. The Supabase free plan allows 2 active projects and pauses a project after about a week of inactivity. These numbers come from third-party sources, so check [supabase.com/pricing](https://supabase.com/pricing).
+2. Supabase's built-in email is rate limited and may only deliver to your project team's addresses. Fine for a demo. For real users, set custom SMTP in the dashboard under Authentication, then SMTP Settings.
+3. `config.js` is public. Only the publishable key goes in it, never a secret key.
 4. Inbound email (Postmark) is not set up by this script. See the upstream inbound email docs.
+5. Do not edit `deploy/deploy.sh` while a deploy is running. Bash reads a script as it runs, and a changed file makes it run garbage after the end of the run.
+
+## Troubleshooting
+
+1. "No Supabase projects found for this login": you are logged in as a different account than the dashboard. Run `npx supabase logout`, then `npx supabase login`.
+2. "not logged in to Supabase": the login was removed. Upstream's `make supabase-remote-init` logs out when it had to log in itself. `deploy.sh init` avoids that.
+3. Invite links point to localhost: the auth step has not run. Run `./deploy/deploy.sh auth`.
+4. Custom domain stays pending: the DNS record is missing or has not propagated. Run `./deploy/deploy.sh domain` to see the status and the record to add.
