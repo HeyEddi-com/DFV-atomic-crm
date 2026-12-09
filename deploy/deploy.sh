@@ -16,7 +16,8 @@ Commands:
   init       Create a new Supabase project (interactive, upstream script)
   backend    Link the Supabase project, push migrations, deploy edge functions
   frontend   Build the app, write dist/config.js, deploy dist/ to Cloudflare Pages
-  all        backend, then frontend
+  auth       Point Supabase Auth at the deployed site (site URL and redirect URLs)
+  all        backend, frontend, then auth
   help       Show this text
 
 Settings come from the environment or $ENV_FILE (see deploy/env.example).
@@ -61,7 +62,7 @@ need_tools() {
 }
 
 # Fill SUPABASE_PROJECT_REF and VITE_SB_PUBLISHABLE_KEY from the Supabase CLI login
-# when they are not set. Needs `npx supabase login` (or SUPABASE_ACCESS_TOKEN).
+# when they are not set. Pass 'ref-only' to skip the key lookup. Needs `npx supabase login` (or SUPABASE_ACCESS_TOKEN).
 resolve_supabase() {
   if [ -z "${SUPABASE_PROJECT_REF:-}" ] && [ -f "$ROOT/supabase/.temp/project-ref" ]; then
     SUPABASE_PROJECT_REF="$(tr -d '[:space:]' < "$ROOT/supabase/.temp/project-ref")"
@@ -86,7 +87,7 @@ resolve_supabase() {
       });')" || die "could not pick a project"
     log "Using project $SUPABASE_PROJECT_REF"
   fi
-  if [ -z "${VITE_SB_PUBLISHABLE_KEY:-}" ]; then
+  if [ -z "${VITE_SB_PUBLISHABLE_KEY:-}" ] && [ "${1:-}" != "ref-only" ]; then
     log "Looking up the publishable key"
     VITE_SB_PUBLISHABLE_KEY="$(cd "$ROOT" && npx supabase projects api-keys --project-ref "$SUPABASE_PROJECT_REF" -o json 2>/dev/null | node -e '
       let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
@@ -219,6 +220,41 @@ cmd_frontend() {
     --branch "${CF_PAGES_BRANCH:-main}"
 }
 
+# Point Supabase Auth at the deployed site, so invite and password reset links stop using localhost.
+# Uses the Management API: needs SUPABASE_ACCESS_TOKEN, or the CLI's ~/.supabase/access-token file.
+cmd_auth() {
+  need_tools curl node
+  need CF_PAGES_PROJECT
+  resolve_supabase ref-only
+  local site="${SITE_URL:-https://${CF_PAGES_PROJECT}.pages.dev}"
+  site="${site%/}"
+  local api="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/config/auth"
+  log "Setting Supabase Auth site URL to $site"
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '[dry-run] PATCH %s site_url=%s, add %s/auth-callback.html and %s/** to the redirect list\n' "$api" "$site" "$site" "$site"
+    return 0
+  fi
+  local token="${SUPABASE_ACCESS_TOKEN:-}"
+  if [ -z "$token" ] && [ -f "$HOME/.supabase/access-token" ]; then
+    token="$(tr -d '[:space:]' < "$HOME/.supabase/access-token")"
+  fi
+  [ -n "$token" ] || die "no Supabase access token: set SUPABASE_ACCESS_TOKEN (https://supabase.com/dashboard/account/tokens)"
+  local header current body
+  header="$(printf 'header = "Authorization: Bearer %s"\n' "$token")"
+  current="$(curl -fsS -K - "$api" <<< "$header")" || die "could not read the current auth settings (check the token and project ref)"
+  # Keep existing redirect URLs, add ours once.
+  body="$(printf '%s' "$current" | SITE="$site" node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      const site = process.env.SITE;
+      const list = String(JSON.parse(s).uri_allow_list || "").split(",").map(x => x.trim()).filter(Boolean);
+      for (const url of [site + "/auth-callback.html", site + "/**"]) if (!list.includes(url)) list.push(url);
+      console.log(JSON.stringify({ site_url: site, uri_allow_list: list.join(",") }));
+    });')"
+  curl -fsS -X PATCH -K - -H "Content-Type: application/json" -d "$body" "$api" >/dev/null <<< "$header" \
+    || die "could not update the auth settings"
+  log "Auth site URL and redirect URLs updated"
+}
+
 main() {
   local command="${1:-help}"
   shift || true
@@ -234,7 +270,8 @@ main() {
     init) cmd_init ;;
     backend) cmd_backend ;;
     frontend) cmd_frontend ;;
-    all) cmd_backend; cmd_frontend ;;
+    auth) cmd_auth ;;
+    all) cmd_backend; cmd_frontend; cmd_auth ;;
     help|-h|--help) usage ;;
     *) usage; die "unknown command: $command" ;;
   esac

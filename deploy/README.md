@@ -21,8 +21,9 @@ No Terraform. One bash script drives the Supabase CLI and Wrangler.
    Optional: `cp deploy/env.example deploy/.env.local` to override settings (gitignored).
 3. `./deploy/deploy.sh backend` finds your project, links it, pushes migrations, deploys edge functions. It asks for the database password only if the CLI needs it.
 4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages.
-5. Open the site once and create the first admin account.
-6. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies settings.
+5. `./deploy/deploy.sh auth` sets the Supabase Auth site URL and redirect URLs to the deployed site (needs `SUPABASE_ACCESS_TOKEN`, or the CLI's `~/.supabase/access-token` file). Without it, invite and password reset links point to localhost. `all` runs it last. Set `SITE_URL` first if you use a custom domain.
+6. Open the site once and create the first admin account.
+7. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies settings.
 
 Needs Node 22.18 or later (24 LTS recommended), npm, and either `npx wrangler login` or `CLOUDFLARE_API_TOKEN` plus `CLOUDFLARE_ACCOUNT_ID`.
 
@@ -30,4 +31,5 @@ Needs Node 22.18 or later (24 LTS recommended), npm, and either `npx wrangler lo
 
 1. The Supabase free plan allows 2 active projects and pauses a project after about a week of inactivity (third-party sources, check supabase.com/pricing).
 2. `config.js` is public. Only the publishable key goes in it, never a secret key.
-3. Inbound email (Postmark) is not set up by this script. See the upstream inbound email docs.
+3. Outgoing email (invites, password reset) uses Supabase's built-in service, which is rate limited. For real use, set custom SMTP in the dashboard under Authentication, then SMTP Settings.
+4. Inbound email (Postmark) is not set up by this script. See the upstream inbound email docs.
