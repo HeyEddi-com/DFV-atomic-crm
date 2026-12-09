@@ -20,8 +20,17 @@ No Terraform. One bash script drives the Supabase CLI and Wrangler.
 2. `./deploy/deploy.sh init` lists your existing Supabase projects and lets you pick one (it links it), or create a new one with upstream's interactive script. It logs you in first, because upstream logs out again when it had to log in itself. If init fails, create a project in the [Supabase dashboard](https://supabase.com/dashboard) and continue with `backend`.
    Optional: `cp deploy/env.example deploy/.env.local` to override settings (gitignored).
 3. `./deploy/deploy.sh backend` finds your project, links it, pushes migrations, deploys edge functions. It asks for the database password only if the CLI needs it.
-4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages, then sets the Supabase Auth site URL and redirect URLs to the deployed site. It uses `supabase config push` and your CLI login, shows the diff and asks before writing (`SUPABASE_YES=1` skips the question, `SKIP_AUTH=1` skips the step). Without that step, invite and password reset links point to localhost. Set `SITE_URL` first if you use a custom domain.
-5. `./deploy/deploy.sh auth` runs only that last step, for example after you add a custom domain.
+4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages, attaches the custom domain if `SITE_URL` is set, then sets the Supabase Auth site URL and redirect URLs to the final address. The auth step uses `supabase config push` and your CLI login, shows the diff and asks before writing (`SUPABASE_YES=1` skips the question, `SKIP_AUTH=1` skips the step). Without it, invite and password reset links point to localhost.
+5. `./deploy/deploy.sh domain` runs only the domain step (it lists the Pages project's domains when `SITE_URL` is unset). `./deploy/deploy.sh auth` runs only the auth step.
+
+## Custom domain
+
+1. Set `SITE_URL=https://crm.yourdomain.com` in `deploy/.env.local`, then run `./deploy/deploy.sh frontend` (or `domain` then `auth`).
+2. The script attaches the domain to the Pages project through the Cloudflare API, using your `wrangler login` token (it has the `pages:write` scope).
+3. It cannot create the DNS record: the Wrangler login has no DNS write scope. The script checks DNS (needs `dig`) and prints the record to add: `CNAME crm.yourdomain.com -> dfv-crm.pages.dev`. If the domain is on Cloudflare DNS, add it in the dashboard under DNS, Records.
+4. The domain turns active once DNS resolves and the certificate is issued. Rerun `./deploy/deploy.sh domain` to see the status.
+5. Setting `CLOUDFLARE_API_TOKEN` (permission: Cloudflare Pages Edit) overrides the Wrangler token, for CI.
+
 6. Open the site once and create the first admin account.
 7. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies settings.
 

@@ -16,7 +16,9 @@ Commands:
   init       Create a new Supabase project (interactive, upstream script)
   backend    Link the Supabase project, push migrations, deploy edge functions
   frontend   Build the app, write dist/config.js, deploy dist/ to Cloudflare Pages,
-             then set the Supabase Auth site URL (SKIP_AUTH=1 to skip)
+             attach the custom domain if SITE_URL is set, then set the Supabase Auth site URL
+             (SKIP_AUTH=1 skips the auth step)
+  domain     Attach SITE_URL's custom domain to Cloudflare Pages and check DNS (lists domains if unset)
   auth       Only the Auth site URL step, to rerun it alone (frontend already runs it)
   all        backend, then frontend (which includes auth)
   help       Show this text
@@ -219,12 +221,124 @@ cmd_frontend() {
   run npx wrangler pages deploy dist \
     --project-name "$CF_PAGES_PROJECT" \
     --branch "${CF_PAGES_BRANCH:-main}"
+  # Custom domain: attach it to the Pages project before the auth step uses it.
+  case "${SITE_URL:-}" in
+    ''|*.pages.dev|*.pages.dev/) ;;
+    *) cmd_domain ;;
+  esac
   # The site URL is now known: point Supabase Auth at it, so invite and reset links stop using localhost.
   if [ "${SKIP_AUTH:-0}" = "1" ]; then
     log "Skipping the Supabase Auth site URL step (SKIP_AUTH=1)"
   else
     cmd_auth
   fi
+}
+
+# --- Cloudflare API helpers (for custom domains) ---------------------------------------------
+# Token: CLOUDFLARE_API_TOKEN, else the OAuth token from `npx wrangler login` (it has pages:write).
+cf_token() {
+  local token="${CLOUDFLARE_API_TOKEN:-}"
+  if [ -z "$token" ]; then
+    # Running wrangler refreshes the stored token when it has expired.
+    (cd "$ROOT" && npx wrangler whoami >/dev/null 2>&1) \
+      || die "not logged in to Cloudflare: run 'npx wrangler login' (or set CLOUDFLARE_API_TOKEN)"
+    local file="${XDG_CONFIG_HOME:-$HOME/.config}/.wrangler/config/default.toml"
+    [ -f "$file" ] || file="$HOME/.wrangler/config/default.toml"
+    token="$(sed -n 's/^oauth_token *= *"\(.*\)"/\1/p' "$file" 2>/dev/null | head -1)"
+  fi
+  [ -n "$token" ] || die "no Cloudflare token found: run 'npx wrangler login' (or set CLOUDFLARE_API_TOKEN)"
+  printf '%s' "$token"
+}
+
+cf_account() {
+  if [ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+    printf '%s' "$CLOUDFLARE_ACCOUNT_ID"
+    return 0
+  fi
+  local ids count
+  ids="$(cd "$ROOT" && npx wrangler whoami 2>/dev/null | grep -oE '[0-9a-f]{32}' | sort -u)"
+  count="$(printf '%s\n' "$ids" | grep -c .)" || true
+  [ "$count" = "1" ] || die "found $count Cloudflare accounts: set CLOUDFLARE_ACCOUNT_ID"
+  printf '%s' "$ids"
+}
+
+# cf_api METHOD PATH [JSON_BODY]: prints the JSON response. The token goes in on stdin, not argv.
+cf_api() {
+  local method="$1" path="$2" body="${3:-}" token
+  token="$(cf_token)"
+  if [ -n "$body" ]; then
+    curl -sS -X "$method" -K - -H "Content-Type: application/json" -d "$body" \
+      "https://api.cloudflare.com/client/v4$path" <<< "header = \"Authorization: Bearer $token\""
+  else
+    curl -sS -X "$method" -K - "https://api.cloudflare.com/client/v4$path" \
+      <<< "header = \"Authorization: Bearer $token\""
+  fi
+}
+
+# Reads a Cloudflare JSON response on stdin. Exit 0 when success is true, else prints the errors.
+cf_ok() {
+  node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      let r; try { r = JSON.parse(s); } catch { console.error("unreadable response: " + s.slice(0, 200)); process.exit(1); }
+      if (r.success) process.exit(0);
+      for (const e of r.errors || []) console.error("Cloudflare error " + e.code + ": " + e.message);
+      process.exit(1);
+    });'
+}
+
+# Prints "name<TAB>status" per custom domain of the Pages project (stdin: the list response).
+cf_domain_lines() {
+  node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      for (const d of JSON.parse(s).result || []) console.log(d.name + "\t" + d.status);
+    });'
+}
+
+# Attach the custom domain from SITE_URL to the Pages project. Without a custom SITE_URL it only
+# lists the domains. It cannot create the DNS record: the Wrangler login has no DNS write scope.
+cmd_domain() {
+  need_tools curl node npx
+  need CF_PAGES_PROJECT
+  local host="${SITE_URL:-}"
+  host="${host#*://}"
+  host="${host%%/*}"
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '[dry-run] attach %s to Pages project %s through the Cloudflare API, then check its CNAME\n' "${host:-<none>}" "$CF_PAGES_PROJECT"
+    return 0
+  fi
+  local account base response lines
+  account="$(cf_account)"
+  base="/accounts/${account}/pages/projects/${CF_PAGES_PROJECT}/domains"
+  response="$(cf_api GET "$base")"
+  printf '%s' "$response" | cf_ok || die "could not list the domains of Pages project $CF_PAGES_PROJECT"
+  lines="$(printf '%s' "$response" | cf_domain_lines)"
+  log "Domains on Pages project $CF_PAGES_PROJECT:"
+  printf '%s\n' "$lines" | sed 's/^/    /'
+
+  case "$host" in
+    ''|*.pages.dev) return 0 ;;
+  esac
+
+  if printf '%s\n' "$lines" | cut -f1 | grep -qx "$host"; then
+    log "$host is already attached"
+  else
+    log "Attaching $host"
+    response="$(cf_api POST "$base" "{\"name\":\"${host}\"}")"
+    printf '%s' "$response" | cf_ok || die "could not attach $host"
+  fi
+
+  local target="${CF_PAGES_PROJECT}.pages.dev" cname=""
+  if command -v dig >/dev/null 2>&1; then
+    cname="$(dig +short CNAME "$host" | sed 's/\.$//')"
+  fi
+  if [ "$cname" = "$target" ]; then
+    log "DNS is ready: $host points to $target"
+  else
+    log "DNS check: create this record at your DNS provider (the Wrangler login cannot write DNS records):"
+    printf '    CNAME  %s  ->  %s\n' "$host" "$target"
+    printf '    If the domain is on Cloudflare DNS, add it in the dashboard (DNS, Records), proxied.\n'
+  fi
+  log "The domain turns active once DNS resolves and the certificate is issued. Check with: deploy.sh domain"
 }
 
 # Point Supabase Auth at the deployed site, so invite and password reset links stop using localhost.
@@ -270,6 +384,7 @@ main() {
     backend) cmd_backend ;;
     frontend) cmd_frontend ;;
     auth) cmd_auth ;;
+    domain) cmd_domain ;;
     all) cmd_backend; cmd_frontend ;;
     help|-h|--help) usage ;;
     *) usage; die "unknown command: $command" ;;
