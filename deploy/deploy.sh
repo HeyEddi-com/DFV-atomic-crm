@@ -15,9 +15,10 @@ Commands:
   check      Verify tools and settings, change nothing
   init       Create a new Supabase project (interactive, upstream script)
   backend    Link the Supabase project, push migrations, deploy edge functions
-  frontend   Build the app, write dist/config.js, deploy dist/ to Cloudflare Pages
-  auth       Point Supabase Auth at the deployed site (site URL and redirect URLs)
-  all        backend, frontend, then auth
+  frontend   Build the app, write dist/config.js, deploy dist/ to Cloudflare Pages,
+             then set the Supabase Auth site URL (SKIP_AUTH=1 to skip)
+  auth       Only the Auth site URL step, to rerun it alone (frontend already runs it)
+  all        backend, then frontend (which includes auth)
   help       Show this text
 
 Settings come from the environment or $ENV_FILE (see deploy/env.example).
@@ -218,6 +219,12 @@ cmd_frontend() {
   run npx wrangler pages deploy dist \
     --project-name "$CF_PAGES_PROJECT" \
     --branch "${CF_PAGES_BRANCH:-main}"
+  # The site URL is now known: point Supabase Auth at it, so invite and reset links stop using localhost.
+  if [ "${SKIP_AUTH:-0}" = "1" ]; then
+    log "Skipping the Supabase Auth site URL step (SKIP_AUTH=1)"
+  else
+    cmd_auth
+  fi
 }
 
 # Point Supabase Auth at the deployed site, so invite and password reset links stop using localhost.
@@ -263,7 +270,7 @@ main() {
     backend) cmd_backend ;;
     frontend) cmd_frontend ;;
     auth) cmd_auth ;;
-    all) cmd_backend; cmd_frontend; cmd_auth ;;
+    all) cmd_backend; cmd_frontend ;;
     help|-h|--help) usage ;;
     *) usage; die "unknown command: $command" ;;
   esac

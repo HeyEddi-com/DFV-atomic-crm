@@ -20,8 +20,8 @@ No Terraform. One bash script drives the Supabase CLI and Wrangler.
 2. `./deploy/deploy.sh init` lists your existing Supabase projects and lets you pick one (it links it), or create a new one with upstream's interactive script. It logs you in first, because upstream logs out again when it had to log in itself. If init fails, create a project in the [Supabase dashboard](https://supabase.com/dashboard) and continue with `backend`.
    Optional: `cp deploy/env.example deploy/.env.local` to override settings (gitignored).
 3. `./deploy/deploy.sh backend` finds your project, links it, pushes migrations, deploys edge functions. It asks for the database password only if the CLI needs it.
-4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages.
-5. `./deploy/deploy.sh auth` sets the Supabase Auth site URL and redirect URLs to the deployed site, using `supabase config push` and your CLI login. It shows the diff and asks before writing (set `SUPABASE_YES=1` to skip the question). Without it, invite and password reset links point to localhost. `all` runs it last. Set `SITE_URL` first if you use a custom domain.
+4. `./deploy/deploy.sh frontend` looks up the publishable key, builds the app, writes `dist/config.js`, deploys `dist/` to Cloudflare Pages, then sets the Supabase Auth site URL and redirect URLs to the deployed site. It uses `supabase config push` and your CLI login, shows the diff and asks before writing (`SUPABASE_YES=1` skips the question, `SKIP_AUTH=1` skips the step). Without that step, invite and password reset links point to localhost. Set `SITE_URL` first if you use a custom domain.
+5. `./deploy/deploy.sh auth` runs only that last step, for example after you add a custom domain.
 6. Open the site once and create the first admin account.
 7. Add `--dry-run` to any command to print instead of run. `./deploy/deploy.sh check` verifies settings.
 
