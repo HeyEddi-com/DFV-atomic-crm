@@ -119,6 +119,17 @@ cmd_check() {
   log "Settings look complete (project ref and publishable key come from your Supabase login)"
 }
 
+# Print one tab-separated line per existing project: ref, name, region.
+list_projects() {
+  (cd "$ROOT" && npx supabase projects list -o json 2>/dev/null) | node -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      const i = s.indexOf("[");
+      if (i < 0) return;
+      for (const p of JSON.parse(s.slice(i)) || [])
+        console.log([p.id || p.ref, p.name, p.region].join("\t"));
+    });'
+}
+
 cmd_init() {
   need_tools node npm npx
   node_ok
@@ -128,6 +139,38 @@ cmd_init() {
     log "Logging in to Supabase first, so the login survives init"
     run npx supabase login
   fi
+
+  local lines=() line choice index=0
+  while IFS= read -r line; do
+    [ -n "$line" ] && lines+=("$line")
+  done < <(list_projects)
+
+  if [ "${#lines[@]}" -gt 0 ]; then
+    printf 'Existing Supabase projects:\n'
+    for line in "${lines[@]}"; do
+      index=$((index + 1))
+      printf '  %d) %s\n' "$index" "$(printf '%s' "$line" | awk -F'\t' '{print $2 "  (" $1 ", " $3 ")"}')"
+    done
+    printf '  n) Create a new project\n'
+    if [ ! -t 0 ]; then
+      die "not interactive: set SUPABASE_PROJECT_REF to one of the refs above and run 'backend', or run init in a terminal"
+    fi
+    read -r -p "Choose a project to use, or n for a new one: " choice
+    case "$choice" in
+      n|N) ;;
+      ''|*[!0-9]*) die "invalid choice: $choice" ;;
+      *)
+        [ "$choice" -ge 1 ] && [ "$choice" -le "${#lines[@]}" ] || die "invalid choice: $choice"
+        local ref
+        ref="$(printf '%s' "${lines[$((choice - 1))]}" | cut -f1)"
+        log "Using existing project $ref"
+        run npx supabase link --project-ref "$ref"
+        log "Linked. Next: ./deploy/deploy.sh backend"
+        return 0
+        ;;
+    esac
+  fi
+
   log "Starting upstream interactive project setup (make supabase-remote-init)"
   run make supabase-remote-init
   log "Done. Next: ./deploy/deploy.sh backend (the project is found from your login)"
